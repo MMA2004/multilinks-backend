@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
 import os, shutil, re
 from config import USUARIOS_DIR
 
@@ -8,11 +8,24 @@ BASE_DIR = USUARIOS_DIR
 
 SLUG_RE = re.compile(r'^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$')
 
+
+def _is_authorized() -> bool:
+    secret = current_app.config.get("API_SECRET")
+    if not secret:
+        return False
+    auth = request.headers.get("Authorization", "")
+    api_key = request.headers.get("X-API-Key", "")
+    return auth == f"Bearer {secret}" or api_key == secret
+
+
 @delete_bp.route("/multilinks/<slug>", methods=["DELETE", "OPTIONS"])
 def delete_multilink(slug):
     # Preflight CORS (lo maneja Flask-CORS, pero respondemos 204 por claridad)
     if request.method == "OPTIONS":
         return ("", 204)
+
+    if not _is_authorized():
+        return jsonify({"error": "unauthorized"}), 401
 
     # Validación de slug
     if not SLUG_RE.match(slug or ""):

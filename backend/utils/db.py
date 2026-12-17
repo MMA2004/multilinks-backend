@@ -20,9 +20,15 @@ def init_db():
         subdominio TEXT NOT NULL,
         fecha TEXT NOT NULL,
         user_agent TEXT,
-        referrer TEXT
+        referrer TEXT,
+        visitor_id TEXT
     )
     ''')
+
+    # Migración segura si la tabla ya existía sin visitor_id
+    cols = [row[1] for row in cursor.execute('PRAGMA table_info(visitas)').fetchall()]
+    if 'visitor_id' not in cols:
+        cursor.execute('ALTER TABLE visitas ADD COLUMN visitor_id TEXT')
     
     # Tabla de clicks
     cursor.execute('''

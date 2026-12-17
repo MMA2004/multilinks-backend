@@ -4,6 +4,32 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{{titulo_pagina}}</title>
+  <meta name="description" content="{{ subtitulo or titulo }}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="{{ titulo_pagina or titulo }}" />
+  <meta property="og:description" content="{{ subtitulo or titulo }}" />
+  {% if imagen %}<meta property="og:image" content="{{ imagen }}" />
+  <link rel="icon" href="{{ imagen }}" />{% endif %}
+  {% if ga_measurement_id %}
+  <script async src="https://www.googletagmanager.com/gtag/js?id={{ ga_measurement_id }}"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', '{{ ga_measurement_id }}');
+  </script>
+  {% endif %}
+  {% if meta_pixel_id %}
+  <script>
+    !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+    n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+    n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+    t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+    document,'script','https://connect.facebook.net/en_US/fbevents.js');
+    fbq('init', '{{ meta_pixel_id }}');
+    fbq('track', 'PageView');
+  </script>
+  {% endif %}
   <link rel="stylesheet" href="styles.css" />
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons/font/bootstrap-icons.css" rel="stylesheet" />
   <!-- Preload de fuentes más comunes para evitar CORB -->
@@ -18,8 +44,10 @@
   <style>
     .profile-pic {
       width: {{tamano_foto}};
+      max-width: 100%;
       height: auto;
-      margin-top: 25px;
+      display: block;
+      margin: 25px auto 0 auto;
       border-radius: {{borde}};
     }
 
@@ -41,10 +69,15 @@
 </head>
 
 <body style="background: {{fondo}}; background-size: cover; background-position: center;">
+  {% if mostrar_compartir %}
+  <button type="button" id="shareProfileBtn" aria-label="Compartir perfil" title="Compartir" style="position: fixed; top: 14px; right: 14px; z-index: 999; width: 42px; height: 42px; padding: 0; margin: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35); background: rgba(15,23,42,0.75); backdrop-filter: blur(8px); color: #fff; font-size: 17px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 6px 16px rgba(0,0,0,0.25);">
+    <i class="bi bi-share-fill"></i>
+  </button>
+  {% endif %}
   <div class="page-wrapper">
     <div class="container">
       <div class="profile-header">
-        <img src="{{imagen}}" alt="Foto de perfil" class="profile-pic" />
+        {% if imagen %}<img src="{{imagen}}" alt="{{ titulo or 'Foto de perfil' }}" class="profile-pic" />{% endif %}
         <div class="profile-titles">
           <h2 style="color: {{color_titulo}}; font-size: {{tamano_titulo}}; margin-bottom: {{mb_titulo}}; margin-top: {{mt_titulo}}">{{titulo}}</h2>
           <h3 style="color: {{color_subtitulo}}; font-size: {{tamano_subtitulo}}; margin-bottom: {{mb_subtitulo}}; margin-top: {{mt_subtitulo}}">{{subtitulo}}</h3>
@@ -108,34 +141,141 @@
   // Cargar fuentes adicionales después del DOM
   document.addEventListener("DOMContentLoaded", cargarFuentesAdicionales);     
 
-  // Registrar visita
-  fetch("https://api.gibracompany.com/api/registro-visita", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      subdominio: window.location.hostname,
-      userAgent: navigator.userAgent,
-      referrer: document.referrer,
-      fecha: new Date().toISOString()
-    })
-  });
+  // Registrar visita (con visitorId anónimo y fuente QR/UTM)
+  (function() {
+    var vid = "";
+    try {
+      vid = localStorage.getItem("ml_visitor_id") || "";
+      if (!vid) {
+        vid = (crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2));
+        localStorage.setItem("ml_visitor_id", vid);
+      }
+    } catch (_) {}
+
+    var params = new URLSearchParams(window.location.search);
+    var src = params.get("src");
+    var utm = params.get("utm_source");
+    var refFinal = document.referrer || (src === "qr" ? "Código QR" : (src === "nfc" ? "Tarjeta NFC" : (utm ? "UTM: " + utm : "")));
+
+    fetch("https://api.gibracompany.com/api/registro-visita", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        subdominio: window.location.hostname,
+        userAgent: navigator.userAgent,
+        referrer: refFinal,
+        visitorId: vid,
+        fecha: new Date().toISOString()
+      })
+    });
+  })();
 
   // Registrar clic en botones con clase "rastreo"
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll(".rastreo").forEach(boton => {
       boton.addEventListener("click", () => {
         const nombre = boton.getAttribute("data-nombre") || "desconocido";
-        fetch("https://api.gibracompany.com/api/registro-click", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            subdominio: window.location.hostname,
-            boton: nombre,
-            fecha: new Date().toISOString()
-          })
+        const payload = JSON.stringify({
+          subdominio: window.location.hostname,
+          boton: nombre,
+          fecha: new Date().toISOString()
         });
+        const endpoint = "https://api.gibracompany.com/api/registro-click";
+        if (navigator.sendBeacon) {
+          const blob = new Blob([payload], { type: "application/json" });
+          navigator.sendBeacon(endpoint, blob);
+        } else {
+          fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+            keepalive: true
+          });
+        }
       });
     });
+  });
+
+  const shareBtn = document.getElementById("shareProfileBtn");
+  if (shareBtn) {
+    shareBtn.addEventListener("click", async () => {
+      const shareData = {
+        title: document.title || "Multilink",
+        url: window.location.href
+      };
+      if (navigator.share) {
+        try { await navigator.share(shareData); } catch (_) {}
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(window.location.href);
+        const orig = shareBtn.innerHTML;
+        shareBtn.innerHTML = '<i class="bi bi-check-lg"></i>';
+        setTimeout(() => { shareBtn.innerHTML = orig; }, 1600);
+      }
+    });
+  }
+
+  // Enlaces programados (data-start / data-end)
+  document.addEventListener("DOMContentLoaded", () => {
+    const now = new Date();
+    document.querySelectorAll("[data-start], [data-end]").forEach((el) => {
+      const start = el.getAttribute("data-start");
+      const end = el.getAttribute("data-end");
+      if (start && now < new Date(start)) el.style.display = "none";
+      if (end && now > new Date(end)) el.style.display = "none";
+    });
+
+    // Lead Magnet modal
+    const lmButtons = document.querySelectorAll(".lead-magnet-btn");
+    if (lmButtons.length > 0) {
+      const overlay = document.createElement("div");
+      overlay.id = "lmOverlay";
+      overlay.style.cssText = "display:none;position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,0.65);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:16px;";
+      overlay.innerHTML = '<div style="width:100%;max-width:380px;background:#0f172a;color:#fff;border:1px solid rgba(58,172,214,0.45);border-radius:18px;padding:22px;box-shadow:0 20px 50px rgba(0,0,0,0.5);font-family:inherit;">'
+        + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">'
+        + '<strong id="lmTitle" style="font-size:17px;">Acceder al recurso</strong>'
+        + '<span id="lmClose" style="cursor:pointer;font-size:20px;line-height:1;">&times;</span>'
+        + '</div>'
+        + '<p style="font-size:13px;opacity:0.85;margin:0 0 14px;">Déjanos tus datos para abrir el enlace al instante.</p>'
+        + '<form id="lmForm" style="display:grid;gap:10px;">'
+        + '<input id="lmName" type="text" placeholder="Tu nombre" required style="padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:#1e293b;color:#fff;font-size:14px;">'
+        + '<input id="lmPhone" type="tel" placeholder="Tu WhatsApp" required style="padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:#1e293b;color:#fff;font-size:14px;">'
+        + '<button type="submit" style="margin:4px 0 0;padding:11px;border-radius:10px;border:none;background:#3aacd6;color:#fff;font-weight:700;font-size:15px;cursor:pointer;width:100%;">Continuar</button>'
+        + '</form></div>';
+      document.body.appendChild(overlay);
+
+      let currentTarget = "#";
+      let currentSlug = "";
+      let currentRecurso = "";
+
+      lmButtons.forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          currentTarget = btn.getAttribute("data-target-url") || "#";
+          currentSlug = btn.getAttribute("data-slug") || "";
+          currentRecurso = btn.getAttribute("data-nombre") || "Recurso";
+          document.getElementById("lmTitle").textContent = currentRecurso;
+          overlay.style.display = "flex";
+        });
+      });
+
+      document.getElementById("lmClose").addEventListener("click", () => { overlay.style.display = "none"; });
+      overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.style.display = "none"; });
+
+      document.getElementById("lmForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const nombre = document.getElementById("lmName").value.trim();
+        const whatsapp = document.getElementById("lmPhone").value.trim();
+        try {
+          await fetch("https://api.gibracompany.com/api/formulario/" + encodeURIComponent(currentSlug), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ Nombre: nombre, WhatsApp: whatsapp, Recurso: currentRecurso })
+          });
+        } catch (_) {}
+        overlay.style.display = "none";
+        if (currentTarget && currentTarget !== "#") window.open(currentTarget, "_blank");
+      });
+    }
   });
 </script>
 </body>
